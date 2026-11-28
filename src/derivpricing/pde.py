@@ -60,12 +60,19 @@ def crank_nicolson(S, K, T, r, sigma, n_space=400, n_time=200, q=0.0, call=True,
     return float(np.interp(x0, x, V))
 
 
-def call_BS_FiDi_CN(r, sigma, a, b, m, nu_max, T, K):
-    """Whole price surface V(t, S) of a European call from the Crank-Nicolson scheme.
+def call_BS_FiDi_theta(r, sigma, a, b, m, nu_max, T, K, theta=0.5, rannacher_steps=2):
+    """Whole price surface V(t, S) of a European call from the theta-scheme.
 
-    Same idea as the course notebook (Notebook 06, Step 4): a grid in log-moneyness x = log(S / K)
-    on [a, b] with m intervals and nu_max time steps; here the scheme is applied directly to the
-    Black-Scholes PDE in x (no transformation to the heat equation), with Rannacher start steps.
+    theta = 0   : explicit scheme, stable only if  sigma^2 dt / dx^2 <= 1  in these log-price
+                  coordinates (equivalent to the course condition lambda = dtau / dx^2 <= 1/2 for the
+                  heat equation, because the course uses the time variable tau = sigma^2 t / 2)
+    theta = 1   : implicit Euler    (always stable, first order in time)
+    theta = 1/2 : Crank-Nicolson    (always stable, second order; oscillates at the kink of the
+                  payoff unless the first `rannacher_steps` steps are implicit Euler)
+
+    Same idea as the course notebook (Notebook 06, Steps 3-4): a grid in log-moneyness
+    x = log(S / K) on [a, b] with m intervals and nu_max time steps; here the scheme is applied
+    directly to the Black-Scholes PDE in x (no transformation to the heat equation).
     Returns t (nu_max + 1,), S (m - 1,) and V of shape (nu_max + 1, m - 1), where row j belongs to
     calendar time t[j] (t = 0 today, t = T at expiry).
     """
@@ -82,16 +89,24 @@ def call_BS_FiDi_CN(r, sigma, a, b, m, nu_max, T, K):
     w[0] = np.maximum(S_full - K, 0)            # terminal condition (payoff)
     for nu in range(nu_max):
         tau = (nu + 1) * delta_t
-        theta = 1.0 if nu < 2 else 0.5          # two implicit Euler steps, then Crank-Nicolson
+        th = 1.0 if nu < rannacher_steps else theta
         upper_bc = S_full[-1] - K * np.exp(-r * tau)
-        rhs = w[nu, 1:-1] + (1 - theta) * delta_t * (alpha * w[nu, :-2] + beta * w[nu, 1:-1] + gamma * w[nu, 2:])
-        rhs[-1] += theta * delta_t * gamma * upper_bc
-        ab = np.zeros((3, m - 1))
-        ab[0, 1:] = -theta * delta_t * gamma
-        ab[1, :] = 1 - theta * delta_t * beta
-        ab[2, :-1] = -theta * delta_t * alpha
-        w[nu + 1, 1:-1] = solve_banded((1, 1), ab, rhs)
+        rhs = w[nu, 1:-1] + (1 - th) * delta_t * (alpha * w[nu, :-2] + beta * w[nu, 1:-1] + gamma * w[nu, 2:])
+        if th == 0:                             # explicit: no linear system to solve
+            w[nu + 1, 1:-1] = rhs
+        else:
+            rhs[-1] += th * delta_t * gamma * upper_bc
+            ab = np.zeros((3, m - 1))
+            ab[0, 1:] = -th * delta_t * gamma
+            ab[1, :] = 1 - th * delta_t * beta
+            ab[2, :-1] = -th * delta_t * alpha
+            w[nu + 1, 1:-1] = solve_banded((1, 1), ab, rhs)
         w[nu + 1, 0], w[nu + 1, -1] = 0.0, upper_bc
 
     t = T - np.arange(nu_max + 1) * delta_t     # calendar time belonging to each row of w
     return t[::-1], S_full[1:-1], w[::-1, 1:-1]
+
+
+def call_BS_FiDi_CN(r, sigma, a, b, m, nu_max, T, K):
+    """Crank-Nicolson surface with Rannacher start steps (see call_BS_FiDi_theta)."""
+    return call_BS_FiDi_theta(r, sigma, a, b, m, nu_max, T, K, theta=0.5, rannacher_steps=2)

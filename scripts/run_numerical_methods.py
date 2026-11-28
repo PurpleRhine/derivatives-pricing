@@ -17,9 +17,9 @@ import pandas as pd
 
 from derivpricing import monte_carlo as mc
 from derivpricing.binomial import crr_price
-from derivpricing.black_scholes import bs_price
+from derivpricing.black_scholes import bs_greeks, bs_price
 from derivpricing.fourier import bs_charfn, call_price_integral, fft_call_prices
-from derivpricing.pde import crank_nicolson
+from derivpricing.pde import call_BS_FiDi_theta, crank_nicolson
 from derivpricing.plotting import plot_accuracy_vs_runtime, plot_variance_reduction
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,6 +111,7 @@ def main() -> None:
     plot_accuracy_vs_runtime(bench, ROOT / "figures" / "accuracy_vs_runtime.png")
     plot_variance_reduction(vr, ROOT / "figures" / "variance_reduction.png")
     mc_convergence_funnel()
+    finite_difference_schemes()
 
 
 # ======================================================================================
@@ -156,6 +157,73 @@ def mc_convergence_funnel():
     # grows. Without variance reduction the 20 estimators still disagree by about +-0.5 after 1,000
     # paths; the 95% band narrows only like 1/sqrt(n). With the geometric Asian as control variate
     # the band is about 37 times narrower, so 1,000 paths already beat a million plain paths.
+
+
+# ======================================================================================
+# Finite differences: explicit vs. implicit vs. Crank-Nicolson (as in Notebook 06)
+# ======================================================================================
+def finite_difference_schemes():
+    r, sigma, K, T = 0.03, 0.2, 100, 1.0
+    a, b, m = -1.0, 0.7, 200
+    delta_x = (b - a) / m
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4.4))
+
+    # (1) Explicit scheme: stable below the condition sigma^2 dt / dx^2 <= 1, explodes above it
+    for lam, color in [(0.95, "#1f5f99"), (1.02, "#c62828")]:
+        nu_max = int(np.ceil(sigma**2 * T / (delta_x**2 * lam)))
+        t, S, V = call_BS_FiDi_theta(r, sigma, a, b, m, nu_max, T, K, theta=0.0, rannacher_steps=0)
+        error = np.abs(V[0] - bs_price(S, K, T, r, sigma))
+        axes[0].semilogy(S, error + 1e-12, color=color,
+                         label=f"sigma^2 dt / dx^2 = {sigma**2 * (T / nu_max) / delta_x**2:.2f} ({nu_max} steps)")
+    axes[0].set_xlim(50, 180)
+    axes[0].set_xlabel("Stock price S")
+    axes[0].set_ylabel("|error| of the price today (log scale)")
+    axes[0].set_title("Explicit scheme: stable or explosive")
+    axes[0].legend(fontsize=8)
+    axes[0].grid(alpha=0.5)
+
+    # (2) Gamma three time steps before expiry: Crank-Nicolson oscillates without Rannacher start steps
+    nu_max = 50
+    for theta, rannacher, label, color in [(0.5, 0, "Crank-Nicolson", "#c62828"),
+                                           (0.5, 2, "Crank-Nicolson + 2 implicit start steps", "#1f5f99"),
+                                           (1.0, 0, "Implicit Euler", "#e08a1e")]:
+        t, S, V = call_BS_FiDi_theta(r, sigma, a, b, 400, nu_max, T, K, theta=theta, rannacher_steps=rannacher)
+        j = len(t) - 4                                   # three time steps before expiry
+        gamma = np.gradient(np.gradient(V[j], S), S)
+        keep = (S > 85) & (S < 115)
+        axes[1].plot(S[keep], gamma[keep], color=color, lw=1.6, label=label)
+    axes[1].plot(S[keep], bs_greeks(S[keep], K, T - t[j], r, sigma)["gamma"], color="black", ls="--", lw=1, label="Exact gamma")
+    axes[1].set_xlabel("Stock price S")
+    axes[1].set_ylabel("Gamma")
+    axes[1].set_title(f"Gamma {3 * T / nu_max * 252:.0f} trading days before expiry")
+    axes[1].legend(fontsize=8)
+    axes[1].grid(alpha=0.5)
+
+    # (3) Convergence in the time step: implicit Euler is first order, Crank-Nicolson second order
+    exact = float(bs_price(100, K, T, r, sigma))
+    steps = np.array([5, 10, 20, 40, 80, 160])
+    for theta, label, color in [(1.0, "Implicit Euler", "#e08a1e"), (0.5, "Crank-Nicolson (+ Rannacher)", "#1f5f99")]:
+        errors = []
+        for nu_max in steps:
+            t, S, V = call_BS_FiDi_theta(r, sigma, a, b, 2000, nu_max, T, K, theta=theta, rannacher_steps=2)
+            errors.append(abs(np.interp(100, S, V[0]) - exact))
+        axes[2].loglog(T / steps, errors, marker="o", color=color, label=label)
+    axes[2].loglog(T / steps, 0.02 * (T / steps), color="grey", ls=":", label="slope 1")
+    axes[2].loglog(T / steps, 0.02 * (T / steps) ** 2, color="grey", ls="--", label="slope 2")
+    axes[2].set_xlabel("Time step dt (years, log scale)")
+    axes[2].set_ylabel("|error| at S = K (log scale)")
+    axes[2].set_title("Convergence order in time")
+    axes[2].legend(fontsize=8)
+    axes[2].grid(alpha=0.5)
+    plt.tight_layout()
+    plt.savefig(ROOT / "figures" / "finite_difference_schemes.png", dpi=200, bbox_inches="tight")
+    plt.close()
+    # Interpretation: (1) the explicit scheme is cheap but only conditionally stable - 2% beyond the
+    # stability limit errors grow by many orders of magnitude. (2) Crank-Nicolson is unconditionally
+    # stable but rings at the kink of the payoff: the gamma oscillates and even turns negative,
+    # which would be fatal for hedging; two implicit start steps remove it. (3) Implicit Euler
+    # converges with order 1 in the time step, Crank-Nicolson with order 2 - ten times smaller time
+    # steps reduce the error 10x resp. 100x.
 
 
 if __name__ == "__main__":

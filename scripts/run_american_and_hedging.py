@@ -17,11 +17,12 @@ import numpy as np
 import pandas as pd
 
 from derivpricing.binomial import crr_exercise_boundary, crr_price
-from derivpricing.black_scholes import bs_greeks, bs_price
+from derivpricing.black_scholes import bs_greeks, bs_price, implied_vol
 from derivpricing.hedging import gbm_paths_with_start, hedge_short_call
+from derivpricing.heston import HestonParams, call_Heston_paths, simulate_Heston, to_course_notation
 from derivpricing.lsm import lsm_american_put
 from derivpricing.pde import call_BS_FiDi_CN, crank_nicolson
-from derivpricing.plotting import plot_american, plot_hedging
+from derivpricing.plotting import plot_american, plot_hedging, set_style
 
 ROOT = Path(__file__).resolve().parents[1]
 K, T, R, SIGMA = 100.0, 1.0, 0.06, 0.20
@@ -114,6 +115,7 @@ def main() -> None:
     plot_american((t_b, s_b), am, K, ROOT / "figures" / "american_put.png")
     plot_hedging(sims, real, ROOT / "figures" / "delta_hedging.png")
     price_and_gamma_surface()
+    hedging_in_heston_world()
 
 
 # ======================================================================================
@@ -154,6 +156,98 @@ def price_and_gamma_surface():
     # expiry. Gamma (right) is small and spread out far from expiry, but becomes a sharp spike at the
     # strike shortly before expiry. Gamma is exactly what a discrete delta hedge cannot capture
     # between two rebalancing dates, so the hedging error is concentrated at-the-money near expiry.
+
+
+# ======================================================================================
+# Hedging when the world is Heston: Black-Scholes delta vs. Heston delta
+# ======================================================================================
+def hedging_in_heston_world():
+    # Typical equity parameters (Heston notation; course notation via to_course_notation)
+    p = HestonParams(v0=0.04, kappa=2.0, theta=0.04, sigma=0.5, rho=-0.7)
+    c = to_course_notation(p)
+    S0, K, T, r = 100.0, 100.0, 0.25, 0.03
+    N, m = 2000, 63                                  # paths, daily hedges over 3 months
+    dt = T / m
+    S, gamma = simulate_Heston(S0, T, r, c["gam0"], c["kappa"], c["lamb"], c["sig_tilde"], c["rho"], N, m, seed=20)
+
+    premium, _ = call_Heston_paths(S0, K, T, r, 0.0, p.v0, p, n_u=1500)      # sold at the Heston price
+    sigma_imp = implied_vol(float(premium[0]), S0 * np.exp(r * T), K, T, np.exp(-r * T))
+
+    def delta(strategy, i):
+        """Hedge ratio of every path at time t_i."""
+        tau = T - i * dt
+        if strategy == "Black-Scholes delta, implied vol at inception":
+            return bs_greeks(S[:, i], K, tau, r, sigma_imp)["delta"]
+        if strategy == "Black-Scholes delta, current volatility sqrt(gamma_t)":
+            return bs_greeks(S[:, i], K, tau, r, np.sqrt(np.maximum(gamma[:, i], 1e-6)))["delta"]
+        price, d = call_Heston_paths(S[:, i], K, tau, r, 0.0, gamma[:, i], p, n_u=1500)
+        if strategy == "Heston delta":
+            return d
+        # Minimum-variance delta: also hedges the part of the volatility move that is correlated
+        # with the stock (rho < 0: volatility rises when the stock falls)
+        h = 1e-4
+        price_up, _ = call_Heston_paths(S[:, i], K, tau, r, 0.0, gamma[:, i] + h, p, n_u=1500)
+        dC_dv = (price_up - price) / h
+        return d + p.rho * p.sigma / S[:, i] * dC_dv
+
+    strategies = ["Black-Scholes delta, implied vol at inception",
+                  "Black-Scholes delta, current volatility sqrt(gamma_t)",
+                  "Heston delta",
+                  "Heston minimum-variance delta"]
+    pnl = {}
+    for strategy in strategies:
+        cash = premium[0] - delta(strategy, 0) * S[:, 0]
+        shares = delta(strategy, 0)
+        for i in range(1, m):
+            cash = cash * np.exp(r * dt)
+            new_shares = delta(strategy, i)
+            cash = cash - (new_shares - shares) * S[:, i]          # rebalance once per day
+            shares = new_shares
+        cash = cash * np.exp(r * dt)
+        pnl[strategy] = cash + shares * S[:, -1] - np.maximum(S[:, -1] - K, 0)
+
+    table = pd.DataFrame({k: {"Mean P&L": v.mean(), "Std. P&L": v.std(),
+                              "5% quantile": np.quantile(v, 0.05)} for k, v in pnl.items()}).T
+    md = ["\n## Hedging in a Heston world (short 3-month ATM call, premium "
+          f"{premium[0]:.2f}, {N} paths, daily rebalancing)\n",
+          f"Heston: v0 = {p.v0}, kappa = {p.kappa}, theta = {p.theta}, sigma = {p.sigma}, rho = {p.rho}; "
+          f"implied vol at inception {100 * sigma_imp:.2f} %.\n",
+          table.to_markdown(floatfmt=".3f")]
+    with open(ROOT / "results" / "american_and_hedging.md", "a", encoding="utf-8") as f:
+        f.write("\n".join(md) + "\n")
+    print("\n".join(md))
+
+    set_style()
+    colors = ["#9e9e9e", "#8d6e63", "#e08a1e", "#1f5f99"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 4.6), gridspec_kw={"width_ratios": [1, 1.2]})
+    y = np.arange(len(strategies))
+    ax1.barh(y, [pnl[k].std() for k in strategies], color=colors)
+    for i, k in enumerate(strategies):
+        ax1.text(pnl[k].std() + 0.02, i, f"{pnl[k].std():.2f}", va="center")
+    ax1.set_yticks(y, [k.replace(", ", ",\n") for k in strategies], fontsize=9)
+    ax1.invert_yaxis()
+    ax1.set_xlabel("Standard deviation of the hedging P&L")
+    ax1.set_title("Hedging error by strategy")
+    ax1.grid(axis="y", visible=False)
+    for k, color in zip(strategies, colors):
+        ax2.ecdf(pnl[k], color=color, lw=1.8, label=k)
+    ax2.axvline(0, color="black", lw=0.8)
+    ax2.set_xlim(-4, 3)
+    ax2.set_xlabel("Hedging P&L at expiry (option on a stock worth 100)")
+    ax2.set_ylabel("Share of paths with P&L below x")
+    ax2.set_title("Distribution of the hedging P&L (left tail = large losses)")
+    ax2.legend(fontsize=8, loc="upper left")
+    fig.suptitle("The world is Heston: which delta hedges a short call best?", fontsize=13, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(ROOT / "figures" / "hedging_heston_world.png", dpi=200, bbox_inches="tight")
+    plt.close()
+    # Interpretation: in a stochastic-volatility world a stock-only hedge cannot remove the
+    # volatility risk, so no strategy reaches zero. The minimum-variance delta does best: with
+    # rho < 0 a falling stock comes with rising volatility, which makes the call more valuable, so
+    # the hedge should hold fewer shares. Surprisingly, the "correct" Heston delta (derivative at
+    # fixed variance) hedges worst: it ignores exactly this correlation. The Black-Scholes delta
+    # at the implied vol lies in between - which is why practitioners adjust it for the skew
+    # (Hull & White, 2017).
 
 
 if __name__ == "__main__":

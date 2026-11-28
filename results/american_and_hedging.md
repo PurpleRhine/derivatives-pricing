@@ -29,3 +29,14 @@
 | Worst month (bp)           | -273 (Mar 2020) |
 | Average implied vol (VIX)  | 20.2 %          |
 | Average realised vol       | 16.5 %          |
+
+## Hedging in a Heston world (short 3-month ATM call, premium 4.20, 2000 paths, daily rebalancing)
+
+Heston: v0 = 0.04, kappa = 2.0, theta = 0.04, sigma = 0.5, rho = -0.7; implied vol at inception 19.22 %.
+
+|                                                       |   Mean P&L |   Std. P&L |   5% quantile |
+|:------------------------------------------------------|-----------:|-----------:|--------------:|
+| Black-Scholes delta, implied vol at inception         |      0.031 |      1.071 |        -1.833 |
+| Black-Scholes delta, current volatility sqrt(gamma_t) |      0.027 |      1.099 |        -1.929 |
+| Heston delta                                          |      0.030 |      1.278 |        -2.265 |
+| Heston minimum-variance delta                         |      0.034 |      0.952 |        -1.577 |

@@ -64,3 +64,52 @@ def calibrate_Merton(surface: pd.DataFrame, init=(0.12, 1.0, -0.1, 0.1)):
     upper = [1.0, 20.0, 0.5, 1.0]
     result = least_squares(residuals, init, bounds=(lower, upper))
     return result.x
+
+
+# ------------------------------------------------------------------------------------------
+# Bates (1996): Heston stochastic volatility + Merton jumps
+# ------------------------------------------------------------------------------------------
+
+
+def cf_Bates(u, F, T, heston, lamb, beta, gamma):
+    """Characteristic function of log S(T) in the Bates model, written on the forward F.
+
+    Stochastic volatility and jumps are independent, so the characteristic function is the
+    Heston one times the jump part of Merton (compensated so that E(S(T)) = F):
+        chi(u) = chi_Heston(u) * exp( lamb T (e^{iu beta - gamma^2 u^2 / 2} - 1)
+                                     - iu lamb T (e^{beta + gamma^2 / 2} - 1) )
+    """
+    from derivpricing.heston import heston_charfn
+
+    jump = (lamb * T * (np.exp(1j * u * beta - 0.5 * gamma**2 * u**2) - 1)
+            - 1j * u * lamb * T * (np.exp(beta + 0.5 * gamma**2) - 1))
+    return heston_charfn(heston, F, T)(u) * np.exp(jump)
+
+
+def prices_Bates(params, surface: pd.DataFrame) -> np.ndarray:
+    """Bates prices of all options in a surface. params = (v0, kappa, theta, sigma, rho, lamb, beta, gamma)."""
+    from derivpricing.heston import HestonParams
+
+    heston = HestonParams(*params[:5])
+    lamb, beta, gamma = params[5:]
+    prices = np.zeros(len(surface))
+    for _, g in surface.groupby("expiry", sort=False):
+        F, D, T = g["F"].iloc[0], g["D"].iloc[0], g["T"].iloc[0]
+        K = g["strike"].to_numpy()
+        calls = D * fft_call_prices(lambda u: cf_Bates(u, F, T, heston, lamb, beta, gamma), K)
+        prices[surface.index.get_indexer(g.index)] = np.where(g["type"] == "call", calls, calls - D * (F - K))
+    return prices
+
+
+def calibrate_Bates(surface: pd.DataFrame, init):
+    """Calibrate the 8 Bates parameters (vega-weighted least squares, as for Heston and Merton)."""
+    surface = surface.reset_index(drop=True)
+    vega = black_vega(surface["F"], surface["strike"], surface["T"], surface["iv"], surface["D"]).to_numpy()
+    market = surface["price"].to_numpy()
+
+    def residuals(params):
+        return (prices_Bates(params, surface) - market) / np.maximum(vega, 1e-3)
+
+    lower = [1e-4, 0.05, 1e-4, 0.05, -0.99, 0.0, -1.0, 0.01]
+    upper = [1.0, 15.0, 1.0, 3.0, 0.5, 20.0, 0.5, 1.0]
+    return least_squares(residuals, np.clip(init, lower, upper), bounds=(lower, upper)).x
