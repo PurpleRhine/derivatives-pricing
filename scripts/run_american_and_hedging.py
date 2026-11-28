@@ -12,6 +12,7 @@ Run from the project root:
 
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -19,7 +20,7 @@ from derivpricing.binomial import crr_exercise_boundary, crr_price
 from derivpricing.black_scholes import bs_greeks, bs_price
 from derivpricing.hedging import gbm_paths_with_start, hedge_short_call
 from derivpricing.lsm import lsm_american_put
-from derivpricing.pde import crank_nicolson
+from derivpricing.pde import call_BS_FiDi_CN, crank_nicolson
 from derivpricing.plotting import plot_american, plot_hedging
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,6 +113,47 @@ def main() -> None:
 
     plot_american((t_b, s_b), am, K, ROOT / "figures" / "american_put.png")
     plot_hedging(sims, real, ROOT / "figures" / "delta_hedging.png")
+    price_and_gamma_surface()
+
+
+# ======================================================================================
+# Price and gamma surface of a European call from the Crank-Nicolson scheme (as in Notebook 06)
+# ======================================================================================
+def price_and_gamma_surface():
+    r = 0.03
+    sigma = 0.2
+    K = 100
+    T = 0.25                                    # 3-month call, as in the hedging simulation
+    a, b = -1.0, 0.7                            # log-moneyness range of the grid
+    m = 600
+    nu_max = 600
+    t, S, v_S = call_BS_FiDi_CN(r, sigma, a, b, m, nu_max, T, K)
+
+    # Gamma = second derivative of the price with respect to S (finite differences on the grid)
+    gamma_S = np.gradient(np.gradient(v_S, S, axis=1), S, axis=1)
+
+    keep_S = (S >= 70) & (S <= 130)
+    keep_t = t <= T - 2 / 252                   # stop two trading days before expiry (gamma -> infinity)
+    S_grid, t_grid = np.meshgrid(S[keep_S], t[keep_t])
+    fig = plt.figure(figsize=(13, 5.5))
+    for n, (Z, label) in enumerate([(v_S, "Call price V(t, S)"), (gamma_S, "Gamma d2V / dS2")]):
+        ax = fig.add_subplot(1, 2, n + 1, projection="3d")
+        ax.plot_surface(t_grid, S_grid, Z[np.ix_(keep_t, keep_S)], cmap=plt.cm.coolwarm,
+                        rstride=8, cstride=8, edgecolor="grey", linewidth=0.15)
+        ax.set_xlabel("t (years)")
+        ax.set_ylabel("Stock price S")
+        ax.set_zlabel(label)
+        ax.view_init(elev=25, azim=-130)
+        ax.set_title(label)
+    fig.suptitle("European call (K = 100, T = 3 months) from the Crank-Nicolson scheme",
+                 fontsize=13, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(ROOT / "figures" / "cn_price_gamma_surface.png", dpi=200, bbox_inches="tight")
+    plt.close()
+    # Interpretation: the price surface (left) bends into the payoff max(S - K, 0) as t approaches
+    # expiry. Gamma (right) is small and spread out far from expiry, but becomes a sharp spike at the
+    # strike shortly before expiry. Gamma is exactly what a discrete delta hedge cannot capture
+    # between two rebalancing dates, so the hedging error is concentrated at-the-money near expiry.
 
 
 if __name__ == "__main__":
