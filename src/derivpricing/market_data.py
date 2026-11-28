@@ -106,3 +106,31 @@ def build_surface(df: pd.DataFrame, fwd: pd.DataFrame, moneyness: tuple[float, f
                 for p, F, K, T, D, t in zip(df["price"], df["F"], df["strike"], df["T"], df["D"], df["type"])]
     df = df.dropna(subset=["iv"])
     return df[(df["iv"] > 0.02) & (df["iv"] < 1.5)].sort_values(["T", "strike"])
+
+
+def latest_rate() -> float:
+    """13-week T-bill yield (Yahoo ^IRX) as the risk-free rate."""
+    import yfinance as yf
+
+    irx = yf.download("^IRX", period="10d", progress=False, auto_adjust=True)["Close"].squeeze().dropna()
+    return float(irx.iloc[-1]) / 100
+
+
+def load_latest_surface(download: bool = False, min_options: int = 15):
+    """Latest snapshot in data/ -> cleaned implied-vol surface.
+
+    Returns (surface, chain, valuation time, rate). Used by all scripts that need market data.
+    """
+    snapshots = sorted(DATA_DIR.glob("spx_chain_*.csv"))
+    if download or not snapshots:
+        download_spx_chain()
+        snapshots = sorted(DATA_DIR.glob("spx_chain_*.csv"))
+    chain = load_chain(snapshots[-1])
+    valuation = pd.to_datetime(chain["lastTradeDate"]).dt.tz_localize(None).max()
+    rate = latest_rate()
+    df = clean_chain(chain, valuation)
+    fwd = implied_forwards(df, rate=rate)
+    surface = build_surface(df, fwd, moneyness=(0.75, 1.25), min_T=30 / 365, max_T=2.5)
+    counts = surface.groupby("expiry").size()
+    surface = surface[surface["expiry"].isin(counts[counts >= min_options].index)].reset_index(drop=True)
+    return surface, chain, valuation, rate

@@ -24,20 +24,27 @@ reproduces both with five parameters, but its surface is smoother than the marke
 2. **Jumps explain the short-dated skew more naturally.** A Merton jump-diffusion fits 1–2-month
    options as well as Heston, with plausible parameters (about 1.3 jumps per year, average jump
    −14%), while Heston needs extreme ones (mean reversion at its bound, vol of vol near 3).
-3. **The market prices crash risk that Black–Scholes ignores.** The risk-neutral density extracted
+3. **Black–Scholes cannot describe the surface - and that matters for exotics.** One volatility
+   per expiry still misses the market by 4–10 vol points because the problem is the skew, not
+   the term structure; Heston and Bates fit it to about 1 vol point. Calibrated to the same
+   options, the models agree on a vanilla call within a few percent, but Black–Scholes values an
+   up-and-out call at only 36% and crash protection (a down-and-in put) at 75% of the Heston price.
+4. **The market prices crash risk that Black–Scholes ignores.** The risk-neutral density extracted
    from SPX prices (Breeden–Litzenberger) has a far fatter left tail: a 25% fall within three months
    is about ten times as likely as under the lognormal distribution.
-4. **The right method depends on the product.** For a European option, Fourier methods reach an
+5. **The right method depends on the product.** For a European option, Fourier methods reach an
    error of 10⁻⁷ in under a millisecond; trees and PDE solvers need 10–100 times longer for 10⁻⁴;
    plain Monte Carlo is the slowest by orders of magnitude.
-5. **Variance reduction is free accuracy.** At the same number of paths, combining antithetic and
+6. **Variance reduction is free accuracy.** At the same number of paths, combining antithetic and
    control variates cuts the variance 22-fold, importance sampling 138-fold for a deep
    out-of-the-money call, and a geometric-Asian control variate 1,381-fold for an Asian option.
-6. **Delta hedging is never perfect, and selling volatility has been profitable.** Hedging
+7. **Delta hedging is never perfect, and selling volatility has been profitable.** Hedging
    daily instead of monthly cuts the P&L noise by a factor of four (square-root law). Selling
    delta-hedged one-month S&P 500 calls at the VIX earned on average 45 bp of notional per month
    in 1998–2026 (85% of months positive), because implied volatility (20.2%) exceeded realised
    volatility (16.5%) - the variance risk premium - with sharp losses in crashes (March 2020: −273 bp).
+   In a stochastic-volatility world, the "correct" Heston delta hedges worse than the Black–Scholes
+   delta; only a minimum-variance delta that accounts for the price-volatility correlation helps.
 
 ## Heston calibration to the S&P 500 surface
 
@@ -106,6 +113,51 @@ reversion to its upper bound (15) and the vol of vol to 2.9. The errors against 
 almost three times as large as against the smoothed smile, so on this weekend snapshot quote noise,
 not the model, limits the fit.
 
+## Model comparison: Black–Scholes vs. Heston vs. Merton vs. Bates
+
+Five models calibrated to the same 4,777 SPX options. Errors are measured against the smoothed
+market smile, which removes the noise of individual weekend quotes.
+
+![Fit of five models by maturity](figures/model_comparison_rmse.png)
+
+| Model | Parameters | 1–2 months | 2–6 months | 6–12 months | 1–2.5 years | All |
+|:--|--:|--:|--:|--:|--:|--:|
+| Black–Scholes, one volatility | 1 | 9.59 | 7.19 | 5.09 | 4.12 | 7.46 |
+| Black–Scholes, one volatility per expiry | 28 | 9.71 | 7.15 | 5.00 | 3.67 | 7.46 |
+| Heston | 5 | 1.33 | 0.60 | 0.33 | 1.26 | 0.89 |
+| Merton jump-diffusion | 4 | 2.01 | 1.05 | 1.77 | 2.66 | 1.68 |
+| **Bates** (Heston + jumps) | 8 | **1.28** | **0.53** | 0.35 | **1.16** | **0.85** |
+
+*RMSE in vol points. Even 28 separate Black–Scholes volatilities are no better than one: within an
+expiry the market smile is skewed, and a flat line cannot follow it. Stochastic volatility (Heston)
+is the decisive ingredient; adding jumps (Bates) improves the fit only slightly on this date, and
+pure jumps (Merton) cannot hold the skew across all maturities with one set of parameters.*
+
+![Smiles of three maturities with all models](figures/model_comparison_smiles.png)
+
+### Model risk: same vanilla prices, different exotic prices
+
+All four models take their parameters from the same option market. For one-year options on the
+S&P 500 (strike = spot, 100,000 Monte Carlo paths, daily monitoring):
+
+![Exotic option prices relative to Heston](figures/exotic_model_risk.png)
+
+| Product | Black–Scholes (ATM vol) | Heston | Merton | Bates |
+|:--|--:|--:|--:|--:|
+| Vanilla ATM call | 98 % | 100 % | 105 % | 99 % |
+| Down-and-out call, barrier 85 % | 101 % | 100 % | 113 % | 98 % |
+| Up-and-out call, barrier 120 % | **36 %** | 100 % | 71 % | 94 % |
+| Down-and-in put, barrier 80 % | **75 %** | 100 % | 100 % | 97 % |
+| Asian call | 98 % | 100 % | 102 % | 99 % |
+
+*Prices relative to Heston. The vanilla call is pinned down by the market, so all models roughly
+agree. Path-dependent products are not: the up-and-out call depends on how likely the index is to
+rally through 120% - with negative correlation, volatility falls in rallies, so stochastic-volatility
+models make the knock-out less likely and the option almost three times as valuable as in
+Black–Scholes. Crash protection (down-and-in put) is 25% too cheap in Black–Scholes because a single
+at-the-money volatility ignores the skew. This is model risk: the price depends on assumptions that
+vanilla options do not reveal.* Details: [`results/model_comparison.md`](results/model_comparison.md).
+
 ## Numerical methods
 
 ![Accuracy vs. runtime](figures/accuracy_vs_runtime.png)
@@ -132,6 +184,14 @@ overpriced by 6% (8.19 vs. 7.74), because barrier crossings between monitoring d
 A Brownian-bridge correction removes this bias (7.71 ± 0.03). Details:
 [`results/numerical_methods.md`](results/numerical_methods.md).
 
+![Explicit vs. implicit vs. Crank-Nicolson](figures/finite_difference_schemes.png)
+
+*Finite-difference schemes for the Black–Scholes PDE (as in Notebook 06). Left: the explicit scheme
+is only conditionally stable - 2% beyond the limit σ²Δt/Δx² ≤ 1 (λ ≤ ½ in the course's heat-equation
+form) the errors explode to 10⁶. Middle: Crank–Nicolson is unconditionally stable but rings at the kink
+of the payoff; without implicit start steps the gamma oscillates and even becomes negative. Right:
+implicit Euler converges with order 1 in the time step, Crank–Nicolson with order 2.*
+
 ## American options and delta hedging
 
 ![American put](figures/american_put.png)
@@ -154,6 +214,14 @@ two rebalancing dates, which explains where the hedging errors below come from.*
 | Daily rebalancing | 0.43 (10% of premium) |
 | Weekly rebalancing | 0.93 (21%) |
 | Monthly rebalancing | 1.84 (42%) |
+
+![Hedging in a Heston world](figures/hedging_heston_world.png)
+
+*If the world follows Heston (v0 = θ = 0.04, κ = 2, σ = 0.5, ρ = −0.7), a stock-only hedge cannot
+remove volatility risk. The minimum-variance delta (Heston delta + ρσ/S · ∂C/∂v) hedges best. The
+"correct" Heston delta at fixed variance hedges worst, because it ignores that volatility rises
+when the stock falls; the Black–Scholes delta lies in between. This is why practitioners use
+skew-adjusted deltas (Hull & White, 2017).*
 
 Sold at 25% implied vs. 20% realised volatility, the hedged position earns +0.99 on average; sold
 at 15% it loses −1.00, in line with ½ Γ S² (σ²_implied − σ²_realised). Details:
@@ -199,9 +267,9 @@ src/derivpricing/
     fourier.py        characteristic functions, Gil-Pelaez, Carr-Madan FFT
     heston.py         Heston characteristic function, FFT prices, Monte Carlo,
                       exact path simulation in course notation
-    merton.py         Merton jump-diffusion: characteristic function, FFT prices, calibration
+    merton.py         Merton and Bates jump models: characteristic functions, FFT prices, calibration
     monte_carlo.py    variance reduction, Asian and barrier options
-    pde.py            Crank-Nicolson solver (single price and whole surface V(t, S))
+    pde.py            theta-scheme: explicit, implicit, Crank-Nicolson (price and surface V(t, S))
     lsm.py            Longstaff-Schwartz American put
     hedging.py        discrete delta hedging
     market_data.py    SPX option chains, forwards, implied-vol surface
@@ -210,9 +278,10 @@ src/derivpricing/
 scripts/
     run_numerical_methods.py      accuracy vs. runtime, variance reduction, barrier bias
     run_heston_calibration.py     calibration and risk-neutral density (--download for a fresh snapshot)
-    run_american_and_hedging.py   American options, simulated and real-data delta hedging
+    run_model_comparison.py       five models on the SPX surface, exotic model risk
+    run_american_and_hedging.py   American options, delta hedging (simulated, Heston world, real data)
     collect_option_chain.py       save one SPX chain snapshot per day
-tests/            23 pytest tests: closed forms, cross-method agreement, unbiasedness,
+tests/            27 pytest tests: closed forms, cross-method agreement, unbiasedness,
                   parameter recovery from a synthetic surface, density recovery
 ```
 
@@ -225,6 +294,7 @@ pip install -e .
 pytest
 python scripts/run_numerical_methods.py
 python scripts/run_heston_calibration.py --download
+python scripts/run_model_comparison.py
 python scripts/run_american_and_hedging.py
 ```
 
@@ -238,6 +308,8 @@ calibration numbers than the ones above.
 * Breeden, D. & Litzenberger, R. (1978). Prices of state-contingent claims implicit in option prices. *Journal of Business*.
 * Carr, P. & Madan, D. (1999). Option valuation using the fast Fourier transform. *Journal of Computational Finance*.
 * Glasserman, P. (2003). *Monte Carlo Methods in Financial Engineering*. Springer.
+* Hull, J. & White, A. (2017). Optimal delta hedging for options. *Journal of Banking & Finance*.
+* Bates, D. (1996). Jumps and stochastic volatility. *Review of Financial Studies*.
 * Heston, S. (1993). A closed-form solution for options with stochastic volatility. *Review of Financial Studies*.
 * Kemna, A. & Vorst, A. (1990). A pricing method for options based on average asset values. *Journal of Banking & Finance*.
 * Longstaff, F. & Schwartz, E. (2001). Valuing American options by simulation. *Review of Financial Studies*.

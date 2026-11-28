@@ -122,3 +122,32 @@ def simulate_Heston(S0, T, r, gam0, kappa, lamb, sig_tilde, rho, N, m, seed=20):
                  + np.sqrt((1 - rho**2) * gamma[:, i] * dt) * Z)
         S[:, i + 1] = S[:, i] * np.exp(dlogS)
     return S, gamma
+
+
+def call_Heston_paths(S, K, tau, r, q, v, p: HestonParams, u_max=1000.0, n_u=4000):
+    """Heston call price and delta for many paths at once (each path has its own S and v).
+
+    Uses the Gil-Pelaez representation C = e^{-r tau} (F P1 - K P2) with F = S e^{(r - q) tau},
+    evaluated with the trapezoidal rule on one u-grid for all paths. The delta at fixed variance is
+    dC/dS = e^{-q tau} P1. Returns (price, delta), arrays with the shape of S.
+    """
+    S, v = np.atleast_1d(S).astype(float), np.atleast_1d(v).astype(float)
+    F = S * np.exp((r - q) * tau)
+    u = np.linspace(1e-8, u_max, n_u)[:, None]                 # integration grid (column)
+    lnK = np.log(K)
+
+    def cf(w):                                                  # characteristic function, vectorised in v and F
+        iw = 1j * w
+        a = p.kappa - p.rho * p.sigma * iw
+        d = np.sqrt(a**2 + p.sigma**2 * (iw + w**2))
+        g = (a - d) / (a + d)
+        e = np.exp(-d * tau)
+        C = p.kappa * p.theta / p.sigma**2 * ((a - d) * tau - 2 * np.log((1 - g * e) / (1 - g)))
+        Dv = (a - d) / p.sigma**2 * (1 - e) / (1 - g * e)
+        return np.exp(iw * np.log(F)[None, :] + C + Dv * v[None, :])
+
+    P1 = 0.5 + np.trapezoid(np.real(np.exp(-1j * u * lnK) * cf(u - 1j) / (1j * u * F[None, :])), u[:, 0], axis=0) / np.pi
+    P2 = 0.5 + np.trapezoid(np.real(np.exp(-1j * u * lnK) * cf(u) / (1j * u)), u[:, 0], axis=0) / np.pi
+    price = np.exp(-r * tau) * (F * P1 - K * P2)
+    delta = np.exp(-q * tau) * P1
+    return price, delta
