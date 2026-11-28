@@ -1,1 +1,173 @@
 # derivatives-pricing
+
+**How accurate and how fast are the standard option-pricing methods, and how well does the Heston
+model explain the real S&P 500 volatility surface?**
+
+An option-pricing library in Python built from scratch: Black–Scholes, binomial trees, Fourier
+methods (Carr–Madan FFT), Monte Carlo with variance reduction, a Crank–Nicolson PDE solver and
+Longstaff–Schwartz for American options. It is calibrated to **4,777 real S&P 500 options** and
+used to study risk-neutral densities and delta hedging on 28 years of market data.
+
+![S&P 500 implied volatility smiles vs. calibrated Heston model](figures/heston_smiles.png)
+
+## Key findings
+
+1. **Heston explains the equity skew, but not perfectly.** Calibrated to 28 expiries of SPX
+   options, it fits the smile with a mean absolute error of 1.5 vol points (RMSE 2.3). The fit is
+   best between 6 months and 1 year (RMSE around 1 vol point) and worst for the wings of 1–2-month
+   options and for the long end, a known limitation of a model without jumps.
+2. **The market prices crash risk that Black–Scholes ignores.** The risk-neutral density extracted
+   from SPX prices (Breeden–Litzenberger) has a far fatter left tail: a 25% fall within three months
+   is about ten times as likely as under the lognormal distribution.
+3. **The right method depends on the product.** For a European option, Fourier methods reach an
+   error of 10⁻⁷ in under a millisecond; trees and PDE solvers need 10–100 times longer for 10⁻⁴;
+   plain Monte Carlo is the slowest by orders of magnitude.
+4. **Variance reduction is free accuracy.** At the same number of paths, combining antithetic and
+   control variates cuts the variance 22-fold, importance sampling 138-fold for a deep
+   out-of-the-money call, and a geometric-Asian control variate 1,381-fold for an Asian option.
+5. **Delta hedging is never perfect, and selling volatility has been profitable.** Hedging
+   daily instead of monthly cuts the P&L noise by a factor of four (square-root law). Selling
+   delta-hedged one-month S&P 500 calls at the VIX earned on average 45 bp of notional per month
+   in 1998–2026 (85% of months positive), because implied volatility (20.2%) exceeded realised
+   volatility (16.5%) - the variance risk premium - with sharp losses in crashes (March 2020: −273 bp).
+
+## Heston calibration to the S&P 500 surface
+
+Snapshot of 27 November 2026: all SPX options from Yahoo Finance, forwards extracted from put-call
+parity (no dividend assumption), Black implied vols of liquid out-of-the-money options with
+moneyness 0.75–1.25 and maturities from one month to 2.5 years.
+
+| Parameter | Value | Meaning |
+|:--|--:|:--|
+| v0 | 0.0625 | spot variance (vol 25.0 %) |
+| theta | 0.0563 | long-run variance (vol 23.7 %) |
+| kappa | 7.2 | mean-reversion speed (half-life about 1.2 months) |
+| sigma | 1.98 | volatility of variance |
+| rho | −0.78 | correlation of price and variance → skew |
+
+Fit: RMSE 2.27 vol points, mean absolute error 1.51 vol points. Per-expiry errors are in
+[`results/heston_calibration.md`](results/heston_calibration.md).
+
+<table>
+<tr>
+<td><img src="figures/heston_error_heatmap.png" alt="Heston calibration errors"></td>
+<td><img src="figures/risk_neutral_density.png" alt="Risk-neutral density"></td>
+</tr>
+</table>
+
+The large volatility of variance, the fast mean reversion and the violated Feller condition are
+typical for Heston fits that include short maturities: the model needs extreme variance dynamics to
+produce the steep short-dated skew, which in reality comes largely from jump risk.
+
+## Numerical methods
+
+![Accuracy vs. runtime](figures/accuracy_vs_runtime.png)
+
+![Variance reduction](figures/variance_reduction.png)
+
+| Case (100,000 paths) | Std. error plain | Std. error with technique | Variance reduction |
+|:--|--:|--:|--:|
+| European call: antithetic | 0.0396 | 0.0327 | 1.5x |
+| European call: control variate S_T | 0.0396 | 0.0192 | 4.2x |
+| European call: antithetic + control | 0.0396 | 0.0084 | 22x |
+| Deep OTM call (K = 160): importance sampling | 0.0053 | 0.00045 | 138x |
+| Asian call: geometric Asian control variate | 0.0248 | 0.00067 | 1,381x |
+
+Path-dependent options also need bias control: a down-and-out call monitored on 52 dates is
+overpriced by 6% (8.19 vs. 7.74), because barrier crossings between monitoring dates are missed.
+A Brownian-bridge correction removes this bias (7.71 ± 0.03). Details:
+[`results/numerical_methods.md`](results/numerical_methods.md).
+
+## American options and delta hedging
+
+![American put](figures/american_put.png)
+
+Binomial tree (5,000 steps), Crank–Nicolson with early-exercise projection and Longstaff–Schwartz
+Monte Carlo agree to about one cent (at the money: 5.799 / 5.798 / 5.787 ± 0.015). The
+early-exercise premium grows from 0.09 for an out-of-the-money put to 3.80 deep in the money.
+
+![Delta hedging](figures/delta_hedging.png)
+
+| Delta hedge of a short 3-month ATM call (premium 4.36) | Std. of final P&L |
+|:--|--:|
+| Daily rebalancing | 0.43 (10% of premium) |
+| Weekly rebalancing | 0.93 (21%) |
+| Monthly rebalancing | 1.84 (42%) |
+
+Sold at 25% implied vs. 20% realised volatility, the hedged position earns +0.99 on average; sold
+at 15% it loses −1.00, in line with ½ Γ S² (σ²_implied − σ²_realised). Details:
+[`results/american_and_hedging.md`](results/american_and_hedging.md).
+
+## Method notes
+
+* **Black–Scholes / Black-76** on the forward F and discount factor D; implied vols by Brent's method.
+* **Binomial:** Cox–Ross–Rubinstein, vectorised backward induction, American exercise and exercise boundary.
+* **Fourier:** Gil-Pelaez inversion by numerical integration (reference values) and Carr–Madan FFT
+  with Simpson weights (all strikes of an expiry in one FFT).
+* **Heston:** characteristic function in the "little trap" form (Albrecher et al., 2007); Monte Carlo
+  with full-truncation Euler; calibration by least squares on vega-weighted price errors
+  (≈ implied-vol errors) with one FFT per expiry.
+* **Monte Carlo:** antithetic variates, control variates (S_T, geometric Asian), importance sampling
+  with a mean shift, Brownian-bridge correction for barriers.
+* **PDE:** Crank–Nicolson in log-price with Rannacher smoothing (two implicit Euler start steps);
+  American options by projection onto the exercise value.
+* **Longstaff–Schwartz:** cubic polynomial regression on in-the-money paths, antithetic paths.
+* **Market data:** forwards from put-call parity, F = K + (C − P)/D, as a median over near-the-money
+  strikes with D from the 13-week T-bill; liquid out-of-the-money options only.
+
+**Limitations.** The surface is a single snapshot taken on a weekend, so last traded prices are used
+instead of bid/ask quotes; this adds noise (visible as scattered points in the smiles), which the
+robust smile fit and the least-squares calibration absorb. The VIX is a model-free 30-day
+volatility index that includes the skew and is usually above at-the-money implied volatility, so
+the real-data hedging study overstates what an at-the-money call would have earned and ignores
+transaction costs: it illustrates the variance risk premium, it is not a tradable backtest.
+
+## Project structure
+
+```
+src/derivpricing/
+    black_scholes.py  prices, Greeks, implied volatility
+    binomial.py       CRR tree, American exercise boundary
+    fourier.py        characteristic functions, Gil-Pelaez, Carr-Madan FFT
+    heston.py         Heston characteristic function, FFT prices, Monte Carlo
+    monte_carlo.py    variance reduction, Asian and barrier options
+    pde.py            Crank-Nicolson solver
+    lsm.py            Longstaff-Schwartz American put
+    hedging.py        discrete delta hedging
+    market_data.py    SPX option chains, forwards, implied-vol surface
+    calibration.py    Heston calibration, Breeden-Litzenberger density
+    plotting.py       shared style and all figures
+scripts/
+    run_numerical_methods.py      accuracy vs. runtime, variance reduction, barrier bias
+    run_heston_calibration.py     calibration and risk-neutral density (--download for a fresh snapshot)
+    run_american_and_hedging.py   American options, simulated and real-data delta hedging
+    collect_option_chain.py       save one SPX chain snapshot per day
+tests/            19 pytest tests: closed forms, cross-method agreement, unbiasedness,
+                  parameter recovery from a synthetic surface, density recovery
+```
+
+## Reproduce
+
+```bash
+python -m venv .venv
+pip install -r requirements.txt
+pip install -e .
+pytest
+python scripts/run_numerical_methods.py
+python scripts/run_heston_calibration.py --download
+python scripts/run_american_and_hedging.py
+```
+
+Market data (SPX option chain, S&P 500, VIX, T-bill yield) comes from Yahoo Finance; it is
+downloaded by the scripts and not redistributed. A fresh snapshot gives slightly different
+calibration numbers than the ones above.
+
+## References
+
+* Albrecher, H., Mayer, P., Schoutens, W. & Tistaert, J. (2007). The little Heston trap. *Wilmott Magazine*.
+* Breeden, D. & Litzenberger, R. (1978). Prices of state-contingent claims implicit in option prices. *Journal of Business*.
+* Carr, P. & Madan, D. (1999). Option valuation using the fast Fourier transform. *Journal of Computational Finance*.
+* Glasserman, P. (2003). *Monte Carlo Methods in Financial Engineering*. Springer.
+* Heston, S. (1993). A closed-form solution for options with stochastic volatility. *Review of Financial Studies*.
+* Kemna, A. & Vorst, A. (1990). A pricing method for options based on average asset values. *Journal of Banking & Finance*.
+* Longstaff, F. & Schwartz, E. (2001). Valuing American options by simulation. *Review of Financial Studies*.
