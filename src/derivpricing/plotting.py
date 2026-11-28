@@ -51,10 +51,10 @@ def plot_accuracy_vs_runtime(bench: pd.DataFrame, path: Path | None = None) -> p
     return save(fig, path)
 
 
-def plot_variance_reduction(table: pd.DataFrame, running: dict, path: Path | None = None) -> plt.Figure:
-    """Left: variance reduction factors (log scale). Right: running MC estimate, plain vs. control variate."""
+def plot_variance_reduction(table: pd.DataFrame, path: Path | None = None) -> plt.Figure:
+    """Variance reduction factors of the Monte Carlo techniques (log scale)."""
     set_style()
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.6), gridspec_kw={"width_ratios": [1, 1.1]})
+    fig, ax1 = plt.subplots(figsize=(9, 3.8))
     labels = table["case"]
     y = np.arange(len(table))
     ax1.barh(y, table["variance_reduction"], color=PALETTE[0])
@@ -63,22 +63,10 @@ def plot_variance_reduction(table: pd.DataFrame, running: dict, path: Path | Non
     ax1.set_xscale("log")
     ax1.set_yticks(y, labels)
     ax1.invert_yaxis()
-    ax1.set_xlabel("Variance reduction factor (log scale)")
+    ax1.set_xlabel("Variance reduction factor at 100,000 paths (log scale)")
     ax1.set_title("Same number of paths, much less noise")
     ax1.grid(axis="y", visible=False)
     ax1.set_xlim(1, table["variance_reduction"].max() * 8)
-
-    n = running["n"]
-    for key, color in (("plain", GREY), ("control", PALETTE[1])):
-        est, se = running[key]
-        ax2.plot(n, est, color=color, lw=1.4, label=f"{'Plain' if key == 'plain' else 'Control variate'} Monte Carlo")
-        ax2.fill_between(n, est - 1.96 * se, est + 1.96 * se, color=color, alpha=0.2, lw=0)
-    ax2.axhline(running["reference"], color="black", lw=0.8, ls="--", label="Reference price")
-    ax2.set_xscale("log")
-    ax2.set_xlabel("Number of paths (log scale)")
-    ax2.set_ylabel("Price estimate with 95% band")
-    ax2.set_title("Arithmetic Asian call: geometric Asian as control variate")
-    ax2.legend(loc="upper right")
     fig.tight_layout()
     return save(fig, path)
 

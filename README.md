@@ -8,24 +8,32 @@ methods (Carr–Madan FFT), Monte Carlo with variance reduction, a Crank–Nicol
 Longstaff–Schwartz for American options. It is calibrated to **4,777 real S&P 500 options** and
 used to study risk-neutral densities and delta hedging on 28 years of market data.
 
-![S&P 500 implied volatility smiles vs. calibrated Heston model](figures/heston_smiles.png)
+![S&P 500 implied volatility surface: market vs. calibrated Heston model](figures/vol_surface_3d.png)
+
+*Implied volatility is not one number, as Black–Scholes assumes, but a surface: it falls from low to
+high strikes (the skew: crash protection is expensive) and the skew flattens with maturity. Heston
+reproduces both with five parameters, but its surface is smoother than the market's at the short end.*
 
 ## Key findings
 
 1. **Heston explains the equity skew, but not perfectly.** Calibrated to 28 expiries of SPX
    options, it fits the smile with a mean absolute error of 1.5 vol points (RMSE 2.3). The fit is
    best between 6 months and 1 year (RMSE around 1 vol point) and worst for the wings of 1–2-month
-   options and for the long end, a known limitation of a model without jumps.
-2. **The market prices crash risk that Black–Scholes ignores.** The risk-neutral density extracted
+   options and for the long end. Against the *smoothed* market smile the short-dated error is only
+   about 1 vol point: most of the remaining error is noise in the weekend quotes, not model error.
+2. **Jumps explain the short-dated skew more naturally.** A Merton jump-diffusion fits 1–2-month
+   options as well as Heston, with plausible parameters (about 1.3 jumps per year, average jump
+   −14%), while Heston needs extreme ones (mean reversion at its bound, vol of vol near 3).
+3. **The market prices crash risk that Black–Scholes ignores.** The risk-neutral density extracted
    from SPX prices (Breeden–Litzenberger) has a far fatter left tail: a 25% fall within three months
    is about ten times as likely as under the lognormal distribution.
-3. **The right method depends on the product.** For a European option, Fourier methods reach an
+4. **The right method depends on the product.** For a European option, Fourier methods reach an
    error of 10⁻⁷ in under a millisecond; trees and PDE solvers need 10–100 times longer for 10⁻⁴;
    plain Monte Carlo is the slowest by orders of magnitude.
-4. **Variance reduction is free accuracy.** At the same number of paths, combining antithetic and
+5. **Variance reduction is free accuracy.** At the same number of paths, combining antithetic and
    control variates cuts the variance 22-fold, importance sampling 138-fold for a deep
    out-of-the-money call, and a geometric-Asian control variate 1,381-fold for an Asian option.
-5. **Delta hedging is never perfect, and selling volatility has been profitable.** Hedging
+6. **Delta hedging is never perfect, and selling volatility has been profitable.** Hedging
    daily instead of monthly cuts the P&L noise by a factor of four (square-root law). Selling
    delta-hedged one-month S&P 500 calls at the VIX earned on average 45 bp of notional per month
    in 1998–2026 (85% of months positive), because implied volatility (20.2%) exceeded realised
@@ -45,8 +53,24 @@ moneyness 0.75–1.25 and maturities from one month to 2.5 years.
 | sigma | 1.98 | volatility of variance |
 | rho | −0.78 | correlation of price and variance → skew |
 
+In the notation of the Computational Finance course, d gamma(t) = (kappa − lamb gamma(t)) dt +
+sig_tilde sqrt(gamma(t)) dW~(t), this corresponds to gam0 = v0, lamb = kappa, kappa_course =
+kappa · theta and sig_tilde = sigma (see `heston.to_course_notation`).
+
 Fit: RMSE 2.27 vol points, mean absolute error 1.51 vol points. Per-expiry errors are in
 [`results/heston_calibration.md`](results/heston_calibration.md).
+
+![Market smiles and Heston smiles for six maturities](figures/heston_smiles.png)
+
+*Grey dots are market quotes, the orange line is the calibrated model. Scattered points above the
+smile are stale weekend prices; the model passes through the bulk of the quotes at every maturity.*
+
+![Five simulated paths of the calibrated Heston model](figures/heston_paths.png)
+
+*What the calibrated model believes about the future. With rho ≈ −0.8, volatility (bottom) spikes
+exactly when the index (top) falls - the leverage effect behind the skew. Fast mean reversion pulls
+volatility back within weeks, and because the Feller condition is violated the variance repeatedly
+touches zero. The variance is simulated exactly (non-central chi-squared, as in Notebook 05).*
 
 <table>
 <tr>
@@ -55,15 +79,45 @@ Fit: RMSE 2.27 vol points, mean absolute error 1.51 vol points. Per-expiry error
 </tr>
 </table>
 
+*Left: Heston minus market implied vol, averaged by moneyness and maturity. The model is too low in
+the wings of 1–2-month options and about 1–2 vol points too high for maturities beyond a year.
+Right: the risk-neutral density extracted from SPX prices has a much fatter left tail than the
+lognormal distribution of Black–Scholes, and more mass slightly above the forward.*
+
 The large volatility of variance, the fast mean reversion and the violated Feller condition are
 typical for Heston fits that include short maturities: the model needs extreme variance dynamics to
 produce the steep short-dated skew, which in reality comes largely from jump risk.
+
+### Short maturities: jumps vs. stochastic volatility
+
+![Short-dated smile: Merton vs. Heston](figures/merton_vs_heston_short.png)
+
+| Model (1,786 options, 1–2 months) | RMSE vs. quotes | RMSE vs. smoothed smile |
+|:--|--:|--:|
+| Heston, calibrated to all maturities | 2.91 | 1.23 |
+| Heston, calibrated to 1–2 months only | 2.84 | 1.04 |
+| Merton jump-diffusion, 1–2 months only | 2.93 | 1.14 |
+
+The Merton model (diffusion plus normally distributed jumps, characteristic function as in Test 2)
+fits the short end as well as Heston. The difference lies in the parameters: Merton needs a
+diffusion volatility of 11.9% plus 1.3 jumps per year with an average size of −13.7%, an
+economically plausible description of crash risk. Heston fitted to the same options pushes the mean
+reversion to its upper bound (15) and the vol of vol to 2.9. The errors against the raw quotes are
+almost three times as large as against the smoothed smile, so on this weekend snapshot quote noise,
+not the model, limits the fit.
 
 ## Numerical methods
 
 ![Accuracy vs. runtime](figures/accuracy_vs_runtime.png)
 
 ![Variance reduction](figures/variance_reduction.png)
+
+![20 Monte Carlo trajectories with and without control variate](figures/mc_convergence_funnel.png)
+
+*Every coloured line is one Monte Carlo estimator for an arithmetic Asian call as the number of
+simulations grows (as in Notebook 04). Without variance reduction the 20 estimators still disagree
+by about ±0.5 after 1,000 paths, and the 95% band narrows only like 1/√n. With the geometric Asian
+as control variate the band is 37 times narrower: 1,000 paths beat a million plain ones.*
 
 | Case (100,000 paths) | Std. error plain | Std. error with technique | Variance reduction |
 |:--|--:|--:|--:|
@@ -86,6 +140,13 @@ Binomial tree (5,000 steps), Crank–Nicolson with early-exercise projection and
 Monte Carlo agree to about one cent (at the money: 5.799 / 5.798 / 5.787 ± 0.015). The
 early-exercise premium grows from 0.09 for an out-of-the-money put to 3.80 deep in the money.
 
+![Price and gamma surface from Crank-Nicolson](figures/cn_price_gamma_surface.png)
+
+*The whole solution V(t, S) of the Crank–Nicolson scheme (as in Notebook 06). The price (left) bends
+into the payoff as expiry approaches. Gamma (right) is flat far from expiry but becomes a sharp spike
+at the strike in the last days. Gamma is exactly what a discrete delta hedge cannot capture between
+two rebalancing dates, which explains where the hedging errors below come from.*
+
 ![Delta hedging](figures/delta_hedging.png)
 
 | Delta hedge of a short 3-month ATM call (premium 4.36) | Std. of final P&L |
@@ -104,6 +165,13 @@ at 15% it loses −1.00, in line with ½ Γ S² (σ²_implied − σ²_realised)
 * **Binomial:** Cox–Ross–Rubinstein, vectorised backward induction, American exercise and exercise boundary.
 * **Fourier:** Gil-Pelaez inversion by numerical integration (reference values) and Carr–Madan FFT
   with Simpson weights (all strikes of an expiry in one FFT).
+* **Code style:** the newer parts (Merton model, Heston path simulation, surface figures, Monte
+  Carlo trajectories) follow the notation and structure of the Computational Finance course
+  notebooks: variable names such as `S0, K, T, r, sigma, gam0, kappa, lamb, sig_tilde, rho`,
+  `rng = np.random.default_rng(seed=20)`, explicit loops over time steps and an `# Interpretation:`
+  comment after every figure.
+* **Merton:** characteristic function chi(u) = E(e^{iuX(T)}) priced with the Carr–Madan FFT,
+  calibrated like Heston on vega-weighted price errors.
 * **Heston:** characteristic function in the "little trap" form (Albrecher et al., 2007); Monte Carlo
   with full-truncation Euler; calibration by least squares on vega-weighted price errors
   (≈ implied-vol errors) with one FFT per expiry.
@@ -129,9 +197,11 @@ src/derivpricing/
     black_scholes.py  prices, Greeks, implied volatility
     binomial.py       CRR tree, American exercise boundary
     fourier.py        characteristic functions, Gil-Pelaez, Carr-Madan FFT
-    heston.py         Heston characteristic function, FFT prices, Monte Carlo
+    heston.py         Heston characteristic function, FFT prices, Monte Carlo,
+                      exact path simulation in course notation
+    merton.py         Merton jump-diffusion: characteristic function, FFT prices, calibration
     monte_carlo.py    variance reduction, Asian and barrier options
-    pde.py            Crank-Nicolson solver
+    pde.py            Crank-Nicolson solver (single price and whole surface V(t, S))
     lsm.py            Longstaff-Schwartz American put
     hedging.py        discrete delta hedging
     market_data.py    SPX option chains, forwards, implied-vol surface
@@ -142,7 +212,7 @@ scripts/
     run_heston_calibration.py     calibration and risk-neutral density (--download for a fresh snapshot)
     run_american_and_hedging.py   American options, simulated and real-data delta hedging
     collect_option_chain.py       save one SPX chain snapshot per day
-tests/            19 pytest tests: closed forms, cross-method agreement, unbiasedness,
+tests/            23 pytest tests: closed forms, cross-method agreement, unbiasedness,
                   parameter recovery from a synthetic surface, density recovery
 ```
 

@@ -58,3 +58,40 @@ def crank_nicolson(S, K, T, r, sigma, n_space=400, n_time=200, q=0.0, call=True,
             V = np.maximum(V, payoff)
 
     return float(np.interp(x0, x, V))
+
+
+def call_BS_FiDi_CN(r, sigma, a, b, m, nu_max, T, K):
+    """Whole price surface V(t, S) of a European call from the Crank-Nicolson scheme.
+
+    Same idea as the course notebook (Notebook 06, Step 4): a grid in log-moneyness x = log(S / K)
+    on [a, b] with m intervals and nu_max time steps; here the scheme is applied directly to the
+    Black-Scholes PDE in x (no transformation to the heat equation), with Rannacher start steps.
+    Returns t (nu_max + 1,), S (m - 1,) and V of shape (nu_max + 1, m - 1), where row j belongs to
+    calendar time t[j] (t = 0 today, t = T at expiry).
+    """
+    x = np.linspace(a, b, m + 1)
+    delta_x = x[1] - x[0]
+    delta_t = T / nu_max
+    S_full = K * np.exp(x)
+
+    alpha = 0.5 * sigma**2 / delta_x**2 - (r - 0.5 * sigma**2) / (2 * delta_x)   # coefficient of V_{i-1}
+    beta = -sigma**2 / delta_x**2 - r                                               # coefficient of V_i
+    gamma = 0.5 * sigma**2 / delta_x**2 + (r - 0.5 * sigma**2) / (2 * delta_x)   # coefficient of V_{i+1}
+
+    w = np.zeros((nu_max + 1, m + 1))           # w[nu] = values at time to maturity nu * delta_t
+    w[0] = np.maximum(S_full - K, 0)            # terminal condition (payoff)
+    for nu in range(nu_max):
+        tau = (nu + 1) * delta_t
+        theta = 1.0 if nu < 2 else 0.5          # two implicit Euler steps, then Crank-Nicolson
+        upper_bc = S_full[-1] - K * np.exp(-r * tau)
+        rhs = w[nu, 1:-1] + (1 - theta) * delta_t * (alpha * w[nu, :-2] + beta * w[nu, 1:-1] + gamma * w[nu, 2:])
+        rhs[-1] += theta * delta_t * gamma * upper_bc
+        ab = np.zeros((3, m - 1))
+        ab[0, 1:] = -theta * delta_t * gamma
+        ab[1, :] = 1 - theta * delta_t * beta
+        ab[2, :-1] = -theta * delta_t * alpha
+        w[nu + 1, 1:-1] = solve_banded((1, 1), ab, rhs)
+        w[nu + 1, 0], w[nu + 1, -1] = 0.0, upper_bc
+
+    t = T - np.arange(nu_max + 1) * delta_t     # calendar time belonging to each row of w
+    return t[::-1], S_full[1:-1], w[::-1, 1:-1]

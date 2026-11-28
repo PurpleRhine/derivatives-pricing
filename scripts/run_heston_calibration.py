@@ -12,12 +12,17 @@ Run from the project root:
 import sys
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from derivpricing.calibration import breeden_litzenberger, calibrate_heston, market_density, model_implied_vols
-from derivpricing.heston import heston_call_prices
+from derivpricing.black_scholes import implied_vol
+from derivpricing.calibration import (
+    breeden_litzenberger, calibrate_heston, market_density, model_implied_vols, robust_smile_fit,
+)
+from derivpricing.heston import heston_call_prices, simulate_Heston, to_course_notation
+from derivpricing.merton import calibrate_Merton, prices_Merton
 from derivpricing.market_data import (
     DATA_DIR, build_surface, clean_chain, download_spx_chain, implied_forwards, load_chain,
 )
@@ -105,6 +110,153 @@ def main() -> None:
                   f"Lognormal (Black-Scholes, ATM vol {100 * atm_iv:.1f} %)": (k_mkt, lognormal)},
                  F, f"Risk-neutral density of the S&P 500 on {e3m}",
                  ROOT / "figures" / "risk_neutral_density.png")
+
+    volatility_surface_3d(surface, params, valuation)
+    heston_sample_paths(params, chain["spot"].iloc[0], rate)
+    merton_vs_heston(surface, params, by_exp)
+
+
+# ======================================================================================
+# Step 2: the implied volatility surface in 3D (market vs. Heston)
+# ======================================================================================
+def volatility_surface_3d(surface, params, valuation):
+    k_grid = np.linspace(0.85, 1.15, 31)                    # moneyness K / F
+    expiries = surface.groupby("expiry")["T"].first().sort_values()
+    T_grid = expiries.to_numpy()
+    iv_market = np.zeros((len(T_grid), len(k_grid)))
+    iv_heston = np.zeros((len(T_grid), len(k_grid)))
+    for j, expiry in enumerate(expiries.index):
+        g = surface[surface["expiry"] == expiry]
+        F, D, T = g["F"].iloc[0], g["D"].iloc[0], g["T"].iloc[0]
+        # Market: robust smile fit per expiry (removes stale quotes), only inside the quoted range
+        smile = robust_smile_fit(np.log(g["strike"] / F).to_numpy(), g["iv"].to_numpy())
+        k_min, k_max = (g["strike"] / F).min(), (g["strike"] / F).max()
+        iv_market[j] = np.where((k_grid >= k_min) & (k_grid <= k_max), smile(np.log(k_grid)), np.nan)
+        # Heston: model prices on the same strikes, converted back into implied vols
+        calls = heston_call_prices(params, F, T, k_grid * F, D)
+        iv_heston[j] = [implied_vol(c, F, k * F, T, D, call=True) for c, k in zip(calls, k_grid)]
+
+    k_mesh, T_mesh = np.meshgrid(k_grid, T_grid)
+    fig = plt.figure(figsize=(13, 5.5))
+    for n, (iv, title) in enumerate([(iv_market, "Market (SPX, smoothed per expiry)"),
+                                     (iv_heston, "Calibrated Heston model")]):
+        ax = fig.add_subplot(1, 2, n + 1, projection="3d")
+        ax.plot_surface(k_mesh, T_mesh, 100 * iv, cmap=plt.cm.coolwarm, vmin=10, vmax=35,
+                        edgecolor="grey", linewidth=0.15)
+        ax.set_xlabel("Moneyness K / F")
+        ax.set_ylabel("Maturity T (years)")
+        ax.set_zlabel("Implied volatility (%)")
+        ax.set_zlim(8, 40)
+        ax.view_init(elev=24, azim=-55)       # short maturities and low strikes in front
+        ax.set_title(title)
+    fig.suptitle(f"S&P 500 implied volatility surface, {valuation:%d %b %Y}", fontsize=13, fontweight="bold")
+    plt.tight_layout()
+    plt.savefig(ROOT / "figures" / "vol_surface_3d.png", dpi=200, bbox_inches="tight")
+    plt.close()
+    # Interpretation: implied volatility is not one number (as Black-Scholes assumes) but a surface.
+    # Along the moneyness axis it falls from low strikes to high strikes (skew: protection against
+    # crashes is expensive); along the maturity axis the skew flattens. Heston reproduces both
+    # features with only five parameters; its surface is smoother than the market's, especially
+    # for the shortest maturities where the market skew is steepest.
+
+
+# ======================================================================================
+# Step 3: what does the calibrated Heston model look like? Sample paths
+# ======================================================================================
+def heston_sample_paths(params, S0, r):
+    c = to_course_notation(params)
+    gam0, kappa, lamb, sig_tilde, rho = c["gam0"], c["kappa"], c["lamb"], c["sig_tilde"], c["rho"]
+    T = 1
+    m = 252
+    N = 5
+    S, gamma = simulate_Heston(S0, T, r, gam0, kappa, lamb, sig_tilde, rho, N, m, seed=20)
+    t_grid = np.linspace(0, T, m + 1)
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 6.5), sharex=True)
+    for i in range(N):
+        ax1.plot(t_grid, S[i], lw=1.2)
+        ax2.plot(t_grid, 100 * np.sqrt(gamma[i]), lw=1.2)
+    ax1.set_ylabel("Index level S(t)")
+    ax1.grid(alpha=0.5)
+    ax1.set_title("Five simulated paths of the calibrated Heston model (one colour = one path)")
+    ax2.axhline(100 * np.sqrt(kappa / lamb), color="black", lw=1, ls="--",
+                label="Long-run volatility sqrt(kappa / lamb)")
+    ax2.set_ylabel("Volatility sqrt(gamma(t)) (%)")
+    ax2.set_xlabel("t (years)")
+    ax2.grid(alpha=0.5)
+    ax2.legend(loc="upper right")
+    plt.tight_layout()
+    plt.savefig(ROOT / "figures" / "heston_paths.png", dpi=200, bbox_inches="tight")
+    plt.close()
+    # Interpretation: with rho close to -0.8, the volatility (bottom) jumps up exactly when the index
+    # (top) falls - the leverage effect that creates the skew. The fast mean reversion (lamb > 7,
+    # half-life about one month) pulls volatility back to its long-run level within weeks, and the
+    # very high vol of vol makes volatility spike and collapse; because the Feller condition is
+    # violated, the variance repeatedly comes close to zero.
+
+
+# ======================================================================================
+# Step 4: jumps vs. stochastic volatility for short maturities (Merton vs. Heston)
+# ======================================================================================
+def merton_vs_heston(surface, params, by_exp):
+    short = surface[surface["T"] <= 70 / 365].reset_index(drop=True)     # 1-2 month options
+    sigma, lamb, beta, gamma = calibrate_Merton(short)
+    params_short, _ = calibrate_heston(short)
+
+    iv_merton = np.array([implied_vol(p, F, K, T, D, call=(typ == "call")) for p, F, K, T, D, typ
+                          in zip(prices_Merton((sigma, lamb, beta, gamma), short), short["F"],
+                                 short["strike"], short["T"], short["D"], short["type"])])
+    iv_heston_all = model_implied_vols(params, short)
+    iv_heston_short = model_implied_vols(params_short, short)
+
+    # Errors against the quotes and against the smoothed market smile (removes stale-quote noise)
+    iv_smooth = np.zeros(len(short))
+    for expiry, g in short.groupby("expiry"):
+        F = g["F"].iloc[0]
+        smile = robust_smile_fit(np.log(g["strike"] / F).to_numpy(), g["iv"].to_numpy())
+        iv_smooth[g.index] = smile(np.log(g["strike"] / F).to_numpy())
+    rows = []
+    for name, iv in [("Heston, calibrated to all maturities", iv_heston_all),
+                     ("Heston, calibrated to 1-2 months only", iv_heston_short),
+                     ("Merton jump-diffusion, 1-2 months only", iv_merton)]:
+        rows.append({"Model": name,
+                     "RMSE vs. quotes (vol pts)": np.sqrt(np.nanmean((100 * (iv - short["iv"])) ** 2)),
+                     "RMSE vs. smoothed smile (vol pts)": np.sqrt(np.nanmean((100 * (iv - iv_smooth)) ** 2))})
+    table = pd.DataFrame(rows)
+    p_s = params_short
+    md = ["## Short maturities: Merton jump-diffusion vs. Heston\n",
+          f"{len(short)} options with 1-2 months to expiry ({short['expiry'].nunique()} expiries).\n",
+          table.to_markdown(index=False, floatfmt=".2f"),
+          f"\nMerton parameters: sigma = {sigma:.3f}, lamb = {lamb:.2f} jumps per year, "
+          f"beta = {beta:.3f} (mean jump {100 * (np.exp(beta + gamma**2 / 2) - 1):.1f} %), gamma = {gamma:.3f}.",
+          f"\nHeston (1-2 months only): v0 = {p_s.v0:.4f}, kappa = {p_s.kappa:.2f}, theta = {p_s.theta:.4f}, "
+          f"sigma = {p_s.sigma:.2f}, rho = {p_s.rho:.2f}."]
+    with open(ROOT / "results" / "heston_calibration.md", "a", encoding="utf-8") as f:
+        f.write("\n" + "\n".join(md) + "\n")
+    print("\n".join(md))
+
+    # Plot the smile of the expiry closest to 35 days
+    expiry = short.groupby("expiry")["T"].first().sub(35 / 365.25).abs().idxmin()
+    g = short[short["expiry"] == expiry]
+    k = (g["strike"] / g["F"]).to_numpy()
+    order = np.argsort(k)
+    plt.figure(figsize=(9, 5))
+    plt.scatter(k, 100 * g["iv"], s=10, color="#9aa5b1", label="Market quotes (SPX)")
+    plt.plot(k[order], 100 * iv_heston_all[g.index][order], lw=2, label="Heston (all maturities)")
+    plt.plot(k[order], 100 * iv_heston_short[g.index][order], lw=2, ls="--", label="Heston (1-2 months only)")
+    plt.plot(k[order], 100 * iv_merton[g.index][order], lw=2, label="Merton jump-diffusion (1-2 months only)")
+    plt.xlabel("Moneyness K / F")
+    plt.ylabel("Implied volatility (%)")
+    plt.title(f"Short-dated smile ({expiry}, {g['T'].iloc[0] * 365.25:.0f} days): jumps vs. stochastic volatility")
+    plt.grid(alpha=0.5)
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(ROOT / "figures" / "merton_vs_heston_short.png", dpi=200, bbox_inches="tight")
+    plt.close()
+    # Interpretation: see the table above. Both models reach a similar error against the quotes,
+    # which is dominated by stale weekend prices. The interesting difference is in the parameters:
+    # Merton explains the steep short-dated skew with a handful of crash-like jumps per year, while
+    # Heston needs extreme values (mean reversion at its upper bound, very high vol of vol).
 
 
 if __name__ == "__main__":

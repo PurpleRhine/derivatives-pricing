@@ -40,3 +40,17 @@ Fit: RMSE 2.27 vol pts, mean absolute error 1.51 vol pts. Feller condition 2*kap
 | 2028-01-21 | 420.00 |     91.00 |             1.26 |
 | 2028-06-16 | 567.00 |     63.00 |             1.65 |
 | 2028-12-15 | 749.00 |     53.00 |             2.36 |
+
+## Short maturities: Merton jump-diffusion vs. Heston
+
+1786 options with 1-2 months to expiry (9 expiries).
+
+| Model                                  |   RMSE vs. quotes (vol pts) |   RMSE vs. smoothed smile (vol pts) |
+|:---------------------------------------|----------------------------:|------------------------------------:|
+| Heston, calibrated to all maturities   |                        2.91 |                                1.23 |
+| Heston, calibrated to 1-2 months only  |                        2.84 |                                1.04 |
+| Merton jump-diffusion, 1-2 months only |                        2.93 |                                1.14 |
+
+Merton parameters: sigma = 0.119, lamb = 1.32 jumps per year, beta = -0.154 (mean jump -13.7 %), gamma = 0.111.
+
+Heston (1-2 months only): v0 = 0.0527, kappa = 15.00, theta = 0.0679, sigma = 2.92, rho = -0.77.
