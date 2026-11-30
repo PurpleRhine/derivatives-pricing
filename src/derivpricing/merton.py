@@ -1,4 +1,4 @@
-"""The Merton (1976) jump-diffusion model, written in the notation of the Computational Finance course.
+"""The Merton (1976) jump-diffusion model.
 
 S(t) = e^{X(t)} with X(t) = X(0) + mu t + sigma W(t) + sum_{k=1}^{N(t)} Y_k, where N is a Poisson process
 with intensity lamb (jumps per year) and the jump sizes Y_k are iid N(beta, gamma^2).

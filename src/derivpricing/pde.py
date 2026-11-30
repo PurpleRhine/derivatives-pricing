@@ -64,13 +64,13 @@ def call_BS_FiDi_theta(r, sigma, a, b, m, nu_max, T, K, theta=0.5, rannacher_ste
     """Whole price surface V(t, S) of a European call from the theta-scheme.
 
     theta = 0   : explicit scheme, stable only if  sigma^2 dt / dx^2 <= 1  in these log-price
-                  coordinates (equivalent to the course condition lambda = dtau / dx^2 <= 1/2 for the
-                  heat equation, because the course uses the time variable tau = sigma^2 t / 2)
+                  coordinates (equivalent to the condition lambda = dtau / dx^2 <= 1/2 for the
+                  heat equation with the time variable tau = sigma^2 t / 2)
     theta = 1   : implicit Euler    (always stable, first order in time)
     theta = 1/2 : Crank-Nicolson    (always stable, second order; oscillates at the kink of the
                   payoff unless the first `rannacher_steps` steps are implicit Euler)
 
-    Same idea as the course notebook (Notebook 06, Steps 3-4): a grid in log-moneyness
+    The grid is in log-moneyness
     x = log(S / K) on [a, b] with m intervals and nu_max time steps; here the scheme is applied
     directly to the Black-Scholes PDE in x (no transformation to the heat equation).
     Returns t (nu_max + 1,), S (m - 1,) and V of shape (nu_max + 1, m - 1), where row j belongs to

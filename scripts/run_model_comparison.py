@@ -19,7 +19,7 @@ from scipy.optimize import minimize_scalar
 
 from derivpricing.black_scholes import black_price, black_vega, implied_vol
 from derivpricing.calibration import calibrate_heston, robust_smile_fit
-from derivpricing.heston import HestonParams, simulate_Heston, to_course_notation
+from derivpricing.heston import HestonParams, simulate_Heston, to_simulation_notation
 from derivpricing.market_data import load_latest_surface
 from derivpricing.merton import calibrate_Bates, calibrate_Merton, prices_Bates, prices_Merton
 from derivpricing.calibration import _model_prices as prices_Heston
@@ -166,8 +166,8 @@ def simulate_models(params, S0, T, r_drift, N, m):
     logS = np.cumsum((r_drift - sigma**2 / 2) * dt + sigma * np.sqrt(dt) * Z, axis=1)
     paths["Black-Scholes (ATM vol)"] = S0 * np.hstack([np.ones((N, 1)), np.exp(logS)])
 
-    # Heston: exact variance simulation (course notation)
-    c = to_course_notation(params["heston"])
+    # Heston: exact variance simulation
+    c = to_simulation_notation(params["heston"])
     S_h, _ = simulate_Heston(S0, T, r_drift, c["gam0"], c["kappa"], c["lamb"], c["sig_tilde"], c["rho"], N, m, seed=20)
     paths["Heston"] = S_h
 
@@ -181,7 +181,7 @@ def simulate_models(params, S0, T, r_drift, N, m):
     hb = HestonParams(*params["bates"][:5])
     lamb_b, beta_b, gamma_b = params["bates"][5:]
     k_b = np.exp(beta_b + gamma_b**2 / 2) - 1
-    cb = to_course_notation(hb)
+    cb = to_simulation_notation(hb)
     S_b, _ = simulate_Heston(S0, T, r_drift - lamb_b * k_b, cb["gam0"], cb["kappa"], cb["lamb"],
                              cb["sig_tilde"], cb["rho"], N, m, seed=20)
     paths["Bates"] = S_b * jump_factor(N, m, T, lamb_b, beta_b, gamma_b, 22)

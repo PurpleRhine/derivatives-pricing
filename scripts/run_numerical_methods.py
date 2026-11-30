@@ -115,7 +115,7 @@ def main() -> None:
 
 
 # ======================================================================================
-# Monte Carlo convergence: 20 independent trajectories of estimators (as in Notebook 04)
+# Monte Carlo convergence: 20 independent trajectories of estimators
 # ======================================================================================
 def mc_convergence_funnel():
     K_asian = 100
@@ -160,7 +160,7 @@ def mc_convergence_funnel():
 
 
 # ======================================================================================
-# Finite differences: explicit vs. implicit vs. Crank-Nicolson (as in Notebook 06)
+# Finite differences: explicit vs. implicit vs. Crank-Nicolson
 # ======================================================================================
 def finite_difference_schemes():
     r, sigma, K, T = 0.03, 0.2, 100, 1.0

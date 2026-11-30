@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from derivpricing.black_scholes import bs_greeks, bs_price
-from derivpricing.heston import HestonParams, heston_call_prices, simulate_Heston, to_course_notation
+from derivpricing.heston import HestonParams, heston_call_prices, simulate_Heston, to_simulation_notation
 from derivpricing.merton import call_Merton
 from derivpricing.pde import call_BS_FiDi_CN
 
@@ -23,9 +23,9 @@ def test_merton_matches_monte_carlo():
     assert abs(payoff.mean() - call_Merton(F, K, T, 1.0, sigma, lamb, beta, gamma)[0]) < 4 * payoff.std() / np.sqrt(N)
 
 
-def test_course_notation_and_heston_simulation():
+def test_simulation_notation_and_heston_simulation():
     p = HestonParams(v0=0.04, kappa=1.5, theta=0.05, sigma=0.6, rho=-0.7)
-    c = to_course_notation(p)
+    c = to_simulation_notation(p)
     assert c["kappa"] / c["lamb"] == pytest.approx(p.theta)        # long-run variance
     S, gamma = simulate_Heston(100, 1.0, 0.03, c["gam0"], c["kappa"], c["lamb"], c["sig_tilde"], c["rho"], 100_000, 50)
     assert gamma.min() >= 0                                         # exact simulation: never negative
