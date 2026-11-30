@@ -79,23 +79,23 @@ def heston_mc_paths(p: HestonParams, S0: float, T: float, r: float, n_paths: int
 
 
 # ------------------------------------------------------------------------------------------
-# Course notation and path simulation
+# Alternative notation and path simulation
 # ------------------------------------------------------------------------------------------
-# In the Computational Finance course the Heston variance is written as
+# For the path simulation the Heston variance is written as
 #     d gamma(t) = (kappa - lamb * gamma(t)) dt + sig_tilde * sqrt(gamma(t)) dW~(t)
 # with gam0 = gamma(0). Compared with the notation above (dv = kappa (theta - v) dt + sigma sqrt(v) dB):
-#     gam0 = v0,  lamb = kappa,  kappa_course = kappa * theta,  sig_tilde = sigma.
+#     gam0 = v0,  lamb = kappa,  kappa (new) = kappa * theta,  sig_tilde = sigma.
 
 
-def to_course_notation(p: HestonParams) -> dict:
-    """Translate HestonParams into the course notation (gam0, kappa, lamb, sig_tilde, rho)."""
+def to_simulation_notation(p: HestonParams) -> dict:
+    """Translate HestonParams into the simulation notation (gam0, kappa, lamb, sig_tilde, rho)."""
     return {"gam0": p.v0, "kappa": p.kappa * p.theta, "lamb": p.kappa, "sig_tilde": p.sigma, "rho": p.rho}
 
 
 def simulate_Heston(S0, T, r, gam0, kappa, lamb, sig_tilde, rho, N, m, seed=20):
-    """Simulate N paths of the Heston model on m time steps (course notation).
+    """Simulate N paths of the Heston model on m time steps (simulation notation).
 
-    Variance: bias-free simulation as in Notebook 05. Given gamma(t_i), gamma(t_{i+1}) is distributed
+    Variance: exact, bias-free simulation. Given gamma(t_i), gamma(t_{i+1}) is distributed
     as Y / (2c) with c = 2 lamb / ((1 - e^{-lamb dt}) sig_tilde^2) and Y non-central chi-squared with
     4 kappa / sig_tilde^2 degrees of freedom and non-centrality 2 c e^{-lamb dt} gamma(t_i).
 

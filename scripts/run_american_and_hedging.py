@@ -19,7 +19,7 @@ import pandas as pd
 from derivpricing.binomial import crr_exercise_boundary, crr_price
 from derivpricing.black_scholes import bs_greeks, bs_price, implied_vol
 from derivpricing.hedging import gbm_paths_with_start, hedge_short_call
-from derivpricing.heston import HestonParams, call_Heston_paths, simulate_Heston, to_course_notation
+from derivpricing.heston import HestonParams, call_Heston_paths, simulate_Heston, to_simulation_notation
 from derivpricing.lsm import lsm_american_put
 from derivpricing.pde import call_BS_FiDi_CN, crank_nicolson
 from derivpricing.plotting import plot_american, plot_hedging, set_style
@@ -119,7 +119,7 @@ def main() -> None:
 
 
 # ======================================================================================
-# Price and gamma surface of a European call from the Crank-Nicolson scheme (as in Notebook 06)
+# Price and gamma surface of a European call from the Crank-Nicolson scheme
 # ======================================================================================
 def price_and_gamma_surface():
     r = 0.03
@@ -162,9 +162,9 @@ def price_and_gamma_surface():
 # Hedging when the world is Heston: Black-Scholes delta vs. Heston delta
 # ======================================================================================
 def hedging_in_heston_world():
-    # Typical equity parameters (Heston notation; course notation via to_course_notation)
+    # Typical equity parameters (Heston notation; simulation notation via to_simulation_notation)
     p = HestonParams(v0=0.04, kappa=2.0, theta=0.04, sigma=0.5, rho=-0.7)
-    c = to_course_notation(p)
+    c = to_simulation_notation(p)
     S0, K, T, r = 100.0, 100.0, 0.25, 0.03
     N, m = 2000, 63                                  # paths, daily hedges over 3 months
     dt = T / m

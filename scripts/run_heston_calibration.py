@@ -21,7 +21,7 @@ from derivpricing.black_scholes import implied_vol
 from derivpricing.calibration import (
     breeden_litzenberger, calibrate_heston, market_density, model_implied_vols, robust_smile_fit,
 )
-from derivpricing.heston import heston_call_prices, simulate_Heston, to_course_notation
+from derivpricing.heston import heston_call_prices, simulate_Heston, to_simulation_notation
 from derivpricing.merton import calibrate_Merton, prices_Merton
 from derivpricing.market_data import (
     DATA_DIR, build_surface, clean_chain, download_spx_chain, implied_forwards, load_chain,
@@ -164,7 +164,7 @@ def volatility_surface_3d(surface, params, valuation):
 # Step 3: what does the calibrated Heston model look like? Sample paths
 # ======================================================================================
 def heston_sample_paths(params, S0, r):
-    c = to_course_notation(params)
+    c = to_simulation_notation(params)
     gam0, kappa, lamb, sig_tilde, rho = c["gam0"], c["kappa"], c["lamb"], c["sig_tilde"], c["rho"]
     T = 1
     m = 252
