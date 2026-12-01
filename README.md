@@ -315,3 +315,7 @@ numbers than the ones above.
 * Hull, J. & White, A. (2017). Optimal delta hedging for options. *Journal of Banking & Finance*.
 * Kemna, A. & Vorst, A. (1990). A pricing method for options based on average asset values. *Journal of Banking & Finance*.
 * Longstaff, F. & Schwartz, E. (2001). Valuing American options by simulation. *Review of Financial Studies*.
+
+## How this project was built
+
+Built with AI coding assistance (Claude Code). The research questions, the design decisions and the interpretation of the results are my own. I have reviewed all of the code and the results, and I can explain every part of them.
